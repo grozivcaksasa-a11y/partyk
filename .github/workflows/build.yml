@@ -1,0 +1,61 @@
+name: Build ChestBot Launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack zip from repo
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter chestbot-servers*.zip -Recurse | Select-Object -First 1
+          if (-not $zip) { $zip = Get-ChildItem -Path . -Filter *.zip -Recurse | Select-Object -First 1 }
+          Write-Host "Using zip: $($zip.FullName)"
+          Expand-Archive -Path $zip.FullName -DestinationPath src -Force
+          $mod = Get-ChildItem -Path src -Directory -Recurse -Filter mod | Select-Object -First 1
+          $root = $mod.Parent.FullName
+          Write-Host "Project root: $root"
+          "ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+
+      - name: Build mod
+        shell: pwsh
+        run: |
+          cd "$env:ROOT/mod"
+          gradle build
+          Copy-Item build/libs/chestbot-1.0.0.jar "$env:ROOT/launcher/chestbot.jar"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build exe
+        shell: pwsh
+        run: |
+          cd "$env:ROOT/launcher"
+          pip install -r requirements.txt
+          pyinstaller --onefile --windowed --name ChestBotLauncher --add-data "chestbot.jar;." launcher.py
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/out" | Out-Null
+          Copy-Item dist/ChestBotLauncher.exe "$env:GITHUB_WORKSPACE/out/"
+          Copy-Item "$env:ROOT/launcher/chestbot.jar" "$env:GITHUB_WORKSPACE/out/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChestBotLauncher
+          path: |
+            out/ChestBotLauncher.exe
+            out/chestbot.jar
